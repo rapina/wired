@@ -145,13 +145,18 @@ async fn copy_reader(hc: &dyn HcApi, machine: &str, copy: Copy) -> Result<Instal
     if machine.is_empty() {
         params.as_object_mut().unwrap().remove("on");
     }
-    hc.call("file.write", params).await.map_err(|e| format!("copy failed: {e:?}"))?;
+    // hc has reported a write as unavailable although the whole file arrived,
+    // so the copy is checked before the write counts as failed.
+    let written = hc.call("file.write", params).await.map_err(|e| format!("copy failed: {e:?}"));
     if !copy.windows {
-        exec(hc, machine, &["chmod", "755", &copy.path], None, 30.0).await.map_err(|e| format!("{e:?}"))?;
+        let chmod = exec(hc, machine, &["chmod", "755", &copy.path], None, 30.0).await.map_err(|e| format!("{e:?}"));
+        if written.is_ok() {
+            chmod?;
+        }
     }
     match reader_version(hc, machine, &copy.path).await {
         Some(found) if found == wired_reader::version() => Ok(Installed { path: copy.path }),
-        found => Err(format!("installed reader answered {found:?}")),
+        found => Err(written.err().unwrap_or_else(|| format!("installed reader answered {found:?}"))),
     }
 }
 
