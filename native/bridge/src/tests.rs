@@ -703,3 +703,39 @@ async fn a_missing_reader_is_copied_without_holding_up_the_reply() {
     let chmod = hc.calls("machine.exec").into_iter().filter(|p| p["argv"][0] == "chmod").count();
     assert_eq!(chmod, 1);
 }
+
+#[tokio::test]
+async fn a_remote_file_replaced_after_playback_is_not_served_from_the_cache() {
+    struct Changing(std::sync::atomic::AtomicU64, AtomicUsize);
+    impl Source for Changing {
+        fn read<'a>(&'a self, _: &'a Asset, offset: u64, length: u64) -> BoxFuture<'a, Result<(FileInfo, Bytes), crate::media::Failure>> {
+            self.1.fetch_add(1, Ordering::SeqCst);
+            let version = self.0.load(Ordering::SeqCst);
+            let size = crate::media::CHUNK + 10;
+            let end = (offset + length).min(size);
+            let data = vec![version as u8; (end.max(offset) - offset) as usize];
+            Box::pin(async move { Ok((FileInfo { size, mime: "image/png".into(), modified: version }, Bytes::from(data))) })
+        }
+    }
+    let source = Arc::new(Changing(std::sync::atomic::AtomicU64::new(1), AtomicUsize::new(0)));
+    let terminal = json!({"address": "remote/t4", "created_ms": 1, "cwd": "/w", "state": "live", "status": {"app": "codex"}});
+    let f = fixture(
+        move |_, _| Ok(terminal.clone()),
+        |_| vec![json!({"address": "remote/t4", "sessionId": "s", "conversation": {"messages": [{"text": "`/w/render.png`"}]}})],
+        None,
+        source.clone(),
+    );
+    let detail = call(&f.bridge, "/v1/terminal?address=remote/t4", None).await.json();
+    let path = format!("/v1/media?id={}", detail["conversation"]["messages"][0]["media"][0]["id"].as_str().unwrap());
+    let first = call(&f.bridge, &path, None).await;
+    assert!(first.body.iter().all(|b| *b == 1));
+    let reads = source.1.load(Ordering::SeqCst);
+    assert!(call(&f.bridge, &path, None).await.body.iter().all(|b| *b == 1));
+    assert_eq!(source.1.load(Ordering::SeqCst), reads, "a second view within the info lifetime uses the cache");
+    // The file is rendered again and the bridge's facts about it go stale.
+    source.0.store(2, Ordering::SeqCst);
+    f.bridge.media.forget_infos();
+    let again = call(&f.bridge, &path, None).await;
+    assert_eq!(again.status, 200);
+    assert!(again.body.iter().all(|b| *b == 2), "the new version is served");
+}

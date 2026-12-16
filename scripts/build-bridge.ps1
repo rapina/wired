@@ -3,8 +3,12 @@
 $ErrorActionPreference = 'Stop'
 $projectRoot = Split-Path -Parent $PSScriptRoot
 $native = Join-Path $projectRoot 'native'
-cargo build --release --manifest-path (Join-Path $native 'Cargo.toml')
-if ($LASTEXITCODE -ne 0) { throw 'cargo build failed.' }
+# Cargo reports progress on stderr, which Windows PowerShell turns into errors under 'Stop'.
+$ErrorActionPreference = 'Continue'
+cargo build --release --manifest-path (Join-Path $native 'Cargo.toml') 2>&1 | ForEach-Object { "$_" }
+$built = $LASTEXITCODE
+$ErrorActionPreference = 'Stop'
+if ($built -ne 0) { throw 'cargo build failed.' }
 
 $bin = Join-Path $projectRoot '.local\bin'
 New-Item -ItemType Directory -Force -Path $bin | Out-Null

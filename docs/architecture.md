@@ -79,7 +79,9 @@ in 1 MiB pieces from `wired-reader media`, because `hc exec` keeps only the firs
 8 MiB of a program's output. The bridge answers HTTP byte ranges with the pieces
 that range needs and fetches one piece ahead of the player. Remote pieces stay in a
 128 MiB cache for ten minutes, so seeking back to a played part does not fetch it
-again. If the file changes during playback, the stream stops with `media_changed`.
+again. Before reusing them after 30 seconds, the bridge checks the file's size and
+modification time and drops the pieces of a changed file. If the file changes
+during playback, the stream stops with `media_changed`.
 Remote playback is limited by the Herdr connection to that machine: Herdr sends one
 machine's command output at a time. No transcoding is performed, so codec support
 depends on the phone.

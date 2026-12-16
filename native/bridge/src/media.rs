@@ -301,6 +301,10 @@ impl Pieces {
             }
         }
     }
+    /// What a cached piece of `file` says about it.
+    fn info_of(&self, file: &str) -> Option<FileInfo> {
+        self.entries.iter().find(|(k, _)| k.0 == file).map(|(_, v)| v.0.clone())
+    }
     fn forget_file(&mut self, file: &str) {
         let keys: Vec<_> = self.entries.keys().filter(|k| k.0 == file).cloned().collect();
         for key in keys {
@@ -446,6 +450,17 @@ impl Store {
                 return Ok(info.clone());
             }
         }
+        // Cached pieces may belong to an older version of the file, so they are
+        // checked against the file's current facts and dropped if it changed.
+        let cached = self.pieces.lock().unwrap().info_of(&file);
+        if let Some(old) = cached {
+            let (info, _) = self.source.read(asset, 0, 0).await?;
+            if info.size != old.size || info.modified != old.modified {
+                self.pieces.lock().unwrap().forget_file(&file);
+            }
+            self.infos.lock().unwrap().insert(file, (info.clone(), Instant::now()));
+            return Ok(info);
+        }
         match self.piece(asset, offset / CHUNK).await {
             Ok((info, _)) => return Ok(info),
             // Past the end: ask for the facts alone so the reply can say the size.
@@ -455,6 +470,11 @@ impl Store {
         let (info, _) = self.source.read(asset, 0, 0).await?;
         self.infos.lock().unwrap().insert(file, (info.clone(), Instant::now()));
         Ok(info)
+    }
+
+    #[cfg(test)]
+    pub fn forget_infos(&self) {
+        self.infos.lock().unwrap().clear();
     }
 
     /// Answers a GET or HEAD for an asset already checked against its session.
