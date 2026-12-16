@@ -705,6 +705,49 @@ async fn a_missing_reader_is_copied_without_holding_up_the_reply() {
 }
 
 #[tokio::test]
+async fn a_reader_that_arrived_despite_a_failed_write_is_used() {
+    use base64::Engine;
+    let engine = base64::engine::general_purpose::STANDARD;
+    let folder = tempfile::tempdir().unwrap();
+    std::fs::create_dir_all(folder.path().join("macos-aarch64")).unwrap();
+    std::fs::write(folder.path().join("macos-aarch64/wired-reader"), b"reader binary").unwrap();
+    let arrived = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let executable = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let (written, chmodded) = (arrived.clone(), executable.clone());
+    let output = move |text: &str| Ok(json!({"stdout": engine.encode(text), "stderr": "", "code": 0}));
+    let hc = Arc::new(FakeHc {
+        calls: Mutex::new(vec![]),
+        answer: Box::new(move |method, params| match method {
+            "file.write" => {
+                written.store(true, Ordering::SeqCst);
+                Err(HcError::Unavailable)
+            }
+            _ if params["line"].as_str().is_some_and(|l| l.starts_with("echo")) => output("%PROCESSOR_ARCHITECTURE% %USERPROFILE%"),
+            _ if params["line"].as_str().is_some_and(|l| l.starts_with("uname")) => output("Darwin arm64\n/srv/test"),
+            _ if params["argv"][0] == "chmod" => {
+                chmodded.store(written.load(Ordering::SeqCst), Ordering::SeqCst);
+                output("")
+            }
+            _ if params["argv"][1] == "version" && chmodded.load(Ordering::SeqCst) => output(&wired_reader::version()),
+            _ if params["argv"][1] == "version" => Ok(json!({"stdout": "", "stderr": "", "code": 126})),
+            _ => output(""),
+        }),
+    });
+    let provider = crate::sessions::Provider::new(hc.clone(), vec![folder.path().to_path_buf()]);
+    assert!(provider.reader("mac").await.unwrap_err().contains("copying"));
+    let mut installed = None;
+    for _ in 0..100 {
+        if let Ok(found) = provider.reader("mac").await {
+            installed = Some(found);
+            break;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    assert!(installed.is_some(), "the copy that arrived was not used");
+    assert_eq!(hc.count("file.write"), 1);
+}
+
+#[tokio::test]
 async fn a_remote_file_replaced_after_playback_is_not_served_from_the_cache() {
     struct Changing(std::sync::atomic::AtomicU64, AtomicUsize);
     impl Source for Changing {
