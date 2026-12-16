@@ -45,6 +45,50 @@ test('a Claude session sent to the background shows as working from its own stat
   const finished = { ...job, claudeStatus: 'idle' };
   assert.equal(displayTerminal({ status: null }, finished).background, false);
 });
+test('an Antigravity session projects its workspace, title, and active turn timer', async (t) => {
+  const token = 'c'.repeat(64);
+  const terminal = {
+    address: 'office/t3k',
+    created_ms: 456,
+    state: 'live',
+    cwd: 'C:\\workspace',
+    title: 'powershell.exe',
+    status: { app: 'antigravity', state: 'working' },
+    status_ms: 500,
+  };
+  const match = {
+    address: 'office/t3k',
+    project: 'cozy-sandbox',
+    workingCwd: 'D:\\work\\cozy-sandbox',
+    sessionId: 'conv-agy',
+    sessionTitle: 'Antigravity 지원',
+    turnStartedAt: '2026-11-30T00:10:00Z',
+    lastResponseAt: '2026-11-30T00:09:00Z',
+    conversation: {
+      messages: [{ id: 'agy-1', ordinal: 0, role: 'user', text: '시작' }],
+      hasMore: false,
+    },
+  };
+  const shown = displayTerminal(terminal, match);
+  assert.equal(shown.agent, 'antigravity');
+  assert.equal(shown.project, 'cozy-sandbox');
+  assert.equal(shown.sessionTitle, 'Antigravity 지원');
+  assert.equal(shown.workingSince, '2026-11-30T00:10:00Z');
+  const server = createBridge({
+    token,
+    hc: async () => terminal,
+    sessions: async () => [match],
+  });
+  await new Promise((r) => server.listen(0, '127.0.0.1', r));
+  t.after(() => new Promise((r) => server.close(r)));
+  const res = await fetch(
+    `http://127.0.0.1:${server.address().port}/v1/terminal?address=office/t3k`,
+    { headers: { Authorization: `Bearer ${token}` } },
+  );
+  const detail = await res.json();
+  assert.equal(detail.canSend, true);
+  assert.equal(detail.terminal.project, 'cozy-sandbox');
+});
 test('terminal API returns structured conversation without reading the terminal screen', async (t) => {
   const calls = [],
     token = 'a'.repeat(64);

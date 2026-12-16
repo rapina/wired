@@ -85,6 +85,28 @@ test('permission context includes the command; unsupported or partial dialogs ar
   );
   assert.equal(parseInteraction(terminal, null, screen), null);
 });
+test('Antigravity numbered prompt extracts options while Write-in and idle prompt stay excluded', () => {
+  const agyTerminal = {
+    ...terminal,
+    status: { state: 'blocked', app: 'antigravity', kind: 'permission' },
+  };
+  const agyPrompt = parseInteraction(agyTerminal, sessionId, {
+    complete: true,
+    how: 'screen',
+    text: `Run this command?\n\n  npm test\n\n> 1. Yes, allow tool call\n  2. Yes, and always grant permission for 'npm test' in this conversation\n  3. No, deny permission\n  4. Write-in...\n\n↑/↓ navigate · 1-3 select · enter confirm · esc dismiss`,
+  });
+  assert.equal(agyPrompt.choices.length, 3);
+  assert.ok(agyPrompt.question.includes('Run this command?'));
+  assert.deepEqual(choiceKeys(agyPrompt, '2'), ['down', 'enter']);
+  assert.equal(
+    parseInteraction(agyTerminal, sessionId, {
+      complete: true,
+      how: 'screen',
+      text: `1 artifact · /artifact to review\n─────────────────\n>\n─────────────────\n? for shortcuts`,
+    }),
+    null,
+  );
+});
 
 async function fixture(t) {
   const calls = [];

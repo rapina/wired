@@ -29,7 +29,7 @@ const server = createServer((req, res) => {
       'bootstrap.js',
     ].includes(name) &&
     !/^companion\/(idle|working|blocked|done)\.(gif|png)$/.test(name) &&
-    !/^icons\/(claude|codex|cursor)\.svg$/.test(name)
+    !/^icons\/(antigravity|claude|codex|cursor)\.svg$/.test(name)
   ) {
     res.writeHead(404).end();
     return;
@@ -802,6 +802,16 @@ try {
   check(
     'Cursor completed chat accepts a follow-up',
     await c.evaluate(`!$('send-message').disabled`),
+  );
+  await c.evaluate(
+    `fixtureTerminals[0].agent='antigravity';fixtureTerminals[0].status={app:'antigravity',state:'working'};closeDetail();openDetail('workstation/t0')`,
+  );
+  await wait(200);
+  check(
+    'Antigravity chat shows its agent label and icon',
+    await c.evaluate(
+      `new Promise(r=>setTimeout(()=>{const img=document.querySelector('.detail-title .agent-icon img');r(agentLabel(agentOf(state.detail.terminal))==='Antigravity'&&img?.getAttribute('src')==='icons/antigravity.svg'&&img.naturalWidth>0);},100))`,
+    ),
   );
   check('no runtime errors', await c.evaluate(`designErrors.length===0`));
   console.log(JSON.stringify({ checks }, null, 2));

@@ -1,9 +1,10 @@
 import { createHash } from 'node:crypto';
 
-const supported = new Set(['codex', 'claude', 'claude-code']);
-const optionLine = /^\s*([❯›]?)\s*(\d{1,2})[.)]\s+(.+?)\s*$/;
+const supported = new Set(['codex', 'claude', 'claude-code', 'antigravity', 'agy']);
+const optionLine = /^\s*([❯›>]?)\s*(\d{1,2})[.)]\s+(.+?)\s*$/;
 const rule = /^\s*[─━═╌-]{5,}\s*$/;
-const utility = /^(?:Type something\.?|Chat about this|Other\s*\(.*\))$/i;
+const utility =
+  /^(?:Type something\.?|Chat about this|Other\s*\(.*\)|Other\.{3}|Write-in(?:\.{3})?)$/i;
 
 // Read only the active numbered dialog, never infer choices from conversation prose.
 export function parseInteraction(terminal, sessionId, screen) {
@@ -27,7 +28,7 @@ export function parseInteraction(terminal, sessionId, screen) {
   );
   if (footer < 0 || /space.*(?:select|toggle)/i.test(lines[footer])) return null;
   const selectedLine = lines.findLastIndex(
-    (line, i) => i < footer && /^[\s]*[❯›]\s*\d+[.)]\s/.test(line),
+    (line, i) => i < footer && /^[\s]*[❯›>]\s*\d+[.)]\s/.test(line),
   );
   if (selectedLine < 0) return null;
   let first = selectedLine;
@@ -58,7 +59,9 @@ export function parseInteraction(terminal, sessionId, screen) {
     start = lines.findLastIndex(
       (line, i) =>
         i < firstOption &&
-        /would you like|do you want|allow |approve |permission|승인|허용/i.test(line),
+        /would you like|do you want|run this command|allow |approve |permission|승인|허용/i.test(
+          line,
+        ),
     );
     if (start < 0) return null;
   }

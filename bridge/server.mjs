@@ -55,6 +55,8 @@ const agentNames = new Set([
   'codex',
   'claude',
   'claude-code',
+  'antigravity',
+  'agy',
   'pi',
   'gemini',
   'gemini-cli',

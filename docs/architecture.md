@@ -26,7 +26,8 @@ Scripts load in this order, using classic scripts for Android's local asset URL:
 
 The Node bridge calls `hc` with argument arrays. It groups terminals by machine and
 runs the Python session reader through Herdr. The reader opens Codex's session DB
-read-only and reads Codex or Claude Code transcripts on the machine that owns them.
+read-only and reads Codex, Claude Code, or Antigravity CLI transcripts on the machine
+that owns them.
 It parses only the end of a transcript, growing the window until it holds one page
 of messages and the start of the current turn, so long sessions open as fast as
 short ones. History cursors are byte offsets into the transcript.
@@ -92,11 +93,13 @@ See [notification setup and delivery rules](notifications.md).
 
 Codex sessions require a unique current title and project match. The known
 `[ ! ] Action Required |` title prefix is removed before matching. A terminal's
-launch folder alone never selects a transcript. Claude Code uses process ancestry.
-Persistent `quad.session` labels also require a matching current Codex title and
-project. A reused terminal with only a folder title cannot inherit its old chat.
-Unresolved identities block sending; a temporary lookup failure preserves the last
-conversation with a stale notice.
+launch folder alone never selects a transcript. Claude Code and Antigravity CLI use
+process ancestry; Antigravity matches the conversation lock held by its CLI process
+and reads metadata from `conversation_summaries.db`, excluding subagents. Persistent
+`quad.session` labels also require a matching current Codex title and project. A
+reused terminal with only a folder title cannot inherit its old chat. Unresolved
+identities block sending; a temporary lookup failure preserves the last conversation
+with a stale notice.
 
 Only user text and visible assistant messages become chat bubbles. Tool calls
 produce short activity labels, not raw commands or output. Reasoning, system
@@ -113,9 +116,9 @@ An explicit Herdr `started: false` result remains `unknown`, including older sav
 receipts with that result. It does not prove whether the pasted text was consumed,
 so the bridge never resends it automatically.
 
-Blocked Codex and Claude Code sessions can expose a numbered single-choice dialog.
-`bridge/interaction.mjs` reads only the current screen, separates the dialog from
-earlier output, and requires a visible cursor and confirmation footer. It does not
+Blocked Codex, Claude Code, and Antigravity CLI sessions can expose a numbered
+single-choice dialog. `bridge/interaction.mjs` reads only the current screen, separates
+the dialog from earlier output, and requires a visible cursor and confirmation footer. It does not
 turn arbitrary terminal output into chat. Authentication, free-text and multi-select
 dialogs are not actionable through this parser.
 

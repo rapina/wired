@@ -5,7 +5,15 @@ import tempfile
 import unittest
 
 sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / 'bridge'))
-from session_reader import choose_codex, choose_claude, collect, read_conversation, conversation_metadata, recent_records
+from session_reader import (
+    choose_antigravity,
+    choose_claude,
+    choose_codex,
+    collect,
+    conversation_metadata,
+    read_conversation,
+    recent_records,
+)
 
 
 class SessionsTest(unittest.TestCase):
@@ -197,6 +205,74 @@ class SessionsTest(unittest.TestCase):
             path = pathlib.Path(codex_sessions(home)[0]['rollout_path'])
             self.assertTrue(path.resolve().is_relative_to((home / '.codex/sessions').resolve()))
             self.assertEqual(read_conversation(path, 'codex')['messages'][0]['text'], '완료')
+
+    def test_antigravity_matches_process_locks_and_rejects_subagents_or_stale_usage(self):
+        data = {
+            'summaries': {
+                'conv-main': {'id': 'conv-main', 'title': 'Main task', 'cwd': 'C:\\work\\herdr-pocket', 'subagent': False},
+                'conv-sub': {'id': 'conv-sub', 'title': 'Subagent', 'cwd': 'C:\\work\\herdr-pocket', 'subagent': True},
+                'conv-other': {'id': 'conv-other', 'title': 'Other', 'cwd': 'C:\\work\\site0', 'subagent': False},
+            },
+            'locks': {'conv-main': [22], 'conv-sub': [23], 'conv-other': [99]},
+            'usage': {
+                't2': {'conversation_id': 'conv-main', 'mtime': 500},
+                't3': {'conversation_id': 'conv-sub', 'mtime': 500},
+                't4': {'conversation_id': 'conv-fallback', 'mtime': 500},
+            },
+        }
+        tree = {22: 20, 23: 22, 99: 90}
+        matched = choose_antigravity({'address': 't1', 'pid': 20, 'status': {'app': 'antigravity'}}, data, tree)
+        self.assertEqual((matched['id'], matched['title'], matched['cwd']), ('conv-main', 'Main task', 'C:\\work\\herdr-pocket'))
+        # A conversation locked by another process or marked as a subagent cannot be claimed via quad-usage.
+        self.assertIsNone(choose_antigravity({'address': 't2', 'pid': 30, 'created_ms': 100, 'status': {'app': 'antigravity'}}, data, tree))
+        self.assertIsNone(choose_antigravity({'address': 't3', 'pid': 30, 'created_ms': 100, 'status': {'app': 'antigravity'}}, data, tree))
+        # Stale usage written before terminal creation is ignored; fresh usage falls back to foreground cwd.
+        self.assertIsNone(choose_antigravity({'address': 't4', 'pid': 30, 'created_ms': 600, 'status': {'app': 'antigravity'}}, data, tree))
+        fallback = choose_antigravity(
+            {'address': 'remote/t4', 'pid': 30, 'created_ms': 400, 'cwd': '/workspace', 'foreground': {'cwd': '/workspace/demo'}, 'status': {'app': 'antigravity'}},
+            data,
+            tree,
+        )
+        self.assertEqual((fallback['id'], fallback['cwd']), ('conv-fallback', '/workspace/demo'))
+
+    def test_antigravity_transcript_extracts_visible_messages_and_tool_activity(self):
+        events = [
+            {'step_index': 0, 'source': 'SYSTEM_SDK', 'type': 'USER_INPUT', 'status': 'DONE', 'created_at': '2026-11-30T00:00:00Z', 'content': '<USER_REQUEST>\nhook banner\n</USER_REQUEST>'},
+            {'step_index': 1, 'source': 'USER_EXPLICIT', 'type': 'USER_INPUT', 'status': 'DONE', 'created_at': '2026-11-30T00:01:00Z', 'content': '<USER_REQUEST>\n태그 </USER_REQUEST> 포함 질문\n</USER_REQUEST>\n<ADDITIONAL_METADATA>\nlocal time\n</ADDITIONAL_METADATA>'},
+            {'step_index': 2, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'created_at': '2026-11-30T00:01:05Z', 'thinking': 'private reasoning', 'content': '파일을 먼저 읽습니다.', 'tool_calls': [{'name': 'read_file'}, {'name': 'run_command'}]},
+            {'step_index': 3, 'source': 'MODEL', 'type': 'GENERIC', 'status': 'DONE', 'created_at': '2026-11-30T00:01:06Z', 'content': 'private file contents'},
+        ]
+        mid = self.conversation(events, 'antigravity')
+        self.assertEqual([(m['role'], m['text']) for m in mid['messages']], [('user', '태그 </USER_REQUEST> 포함 질문'), ('assistant', '파일을 먼저 읽습니다.')])
+        self.assertEqual(mid['activity'], {'label': 'activity_command', 'state': 'running', 'timestamp': '2026-11-30T00:01:05Z'})
+        self.assertNotIn('private', json.dumps(mid))
+        events.append({'step_index': 4, 'source': 'MODEL', 'type': 'GENERIC', 'status': 'DONE', 'created_at': '2026-11-30T00:01:08Z', 'content': 'private command output'})
+        self.assertEqual(self.conversation(events, 'antigravity')['activity']['state'], 'completed')
+        events.append({'step_index': 5, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'created_at': '2026-11-30T00:01:10Z', 'thinking': 'private', 'content': '수정 완료했습니다.'})
+        done = self.conversation(events, 'antigravity')
+        self.assertIsNone(done['activity'])
+        self.assertEqual([m['text'] for m in done['messages']], ['태그 </USER_REQUEST> 포함 질문', '파일을 먼저 읽습니다.', '수정 완료했습니다.'])
+        self.assertEqual(self.metadata(events, 'antigravity'), {'lastResponseAt': '2026-11-30T00:01:10Z', 'lastResponseText': '수정 완료했습니다.', 'turnStartedAt': '2026-11-30T00:01:00Z'})
+
+    def test_collect_reads_antigravity_full_transcript_and_summary_db(self):
+        import sqlite3
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as folder:
+            home = pathlib.Path(folder)
+            root = home / '.gemini/antigravity-cli'
+            logs = root / 'brain/conv-1/.system_generated/logs'
+            logs.mkdir(parents=True)
+            (root / 'quad-usage').mkdir(parents=True)
+            (root / 'quad-usage/t9.json').write_text(json.dumps({'conversation_id': 'conv-1', 'mtime': 200}), encoding='utf-8')
+            with sqlite3.connect(root / 'conversation_summaries.db') as db:
+                db.execute('create table conversation_summaries (conversation_id text, title text, workspace_uris text, parent_conversation_id text)')
+                db.execute("insert into conversation_summaries values ('conv-1', 'Antigravity 지원', '[\"file:///C:/work/herdr-pocket\"]', '')")
+            db.close()
+            (logs / 'transcript.jsonl').write_text(json.dumps({'step_index': 0, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'created_at': '2026-11-30T00:02:00Z', 'content': '짧게 잘림', 'truncated_fields': ['content']}), encoding='utf-8')
+            (logs / 'transcript_full.jsonl').write_text(json.dumps({'step_index': 0, 'source': 'MODEL', 'type': 'PLANNER_RESPONSE', 'status': 'DONE', 'created_at': '2026-11-30T00:02:00Z', 'content': '전체 답변 원문'}), encoding='utf-8')
+            terminal = {'address': 'office/t9', 'pid': 999999, 'created_ms': 100, 'state': 'live', 'cwd': 'C:\\workspace', 'status': {'app': 'antigravity', 'state': 'done'}}
+            item = collect({'terminals': [terminal], 'conversationFor': 'office/t9'}, home)[0]
+            self.assertEqual((item['sessionId'], item['project'], item['sessionTitle']), ('conv-1', 'herdr-pocket', 'Antigravity 지원'))
+            self.assertEqual(item['conversation']['messages'][0]['text'], '전체 답변 원문')
 
 
 if __name__ == '__main__':

@@ -9,7 +9,7 @@ Manage your Herdr agents across machines from Android. Formerly Herdr Pocket.
 - Image, video, audio, and Mermaid previews
 - Optional notifications with your own Firebase project
 
-Supports Codex, Claude Code, and Cursor CLI. Available in English and Korean.
+Supports Codex, Claude Code, Antigravity CLI, and Cursor CLI. Available in English and Korean.
 
 <p>
   <img src="docs/images/sessions-en.png" width="250" alt="Sessions across machines" />

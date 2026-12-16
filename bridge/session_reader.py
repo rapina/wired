@@ -1,4 +1,5 @@
 """Read conversation messages on their owning machine; never return tool output."""
+import contextlib
 import json
 import os
 import pathlib
@@ -6,6 +7,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import urllib.parse
 from cursor_bridge import read_bindings, process_table, matching_binding
 
 
@@ -15,6 +17,20 @@ def clean_path(value):
 
 def basename(value):
     return clean_path(value).replace('\\', '/').rstrip('/').split('/')[-1]
+
+
+def uri_path(uri):
+    if not isinstance(uri, str) or not uri.startswith('file://'):
+        return ''
+    parsed = urllib.parse.urlparse(uri)
+    if parsed.netloc and parsed.netloc != 'localhost':
+        return ''
+    raw = urllib.parse.unquote(parsed.path)
+    if re.match(r'^/[A-Za-z]:/', raw):
+        raw = raw[1:]
+    if os.name == 'nt' and re.match(r'^[A-Za-z]:/', raw):
+        raw = raw.replace('/', '\\')
+    return clean_path(raw)
 
 
 def title_parts(title):
@@ -150,6 +166,142 @@ def is_claude(terminal):
     return (terminal.get('status') or {}).get('app') in ('claude', 'claude-code') or (terminal.get('labels') or {}).get('quad.agent') == 'claude'
 
 
+def is_antigravity(terminal):
+    app = (terminal.get('status') or {}).get('app') or terminal.get('agent')
+    return app in ('antigravity', 'agy') or (terminal.get('labels') or {}).get('quad.agent') in ('antigravity', 'agy')
+
+
+def antigravity_locks(root):
+    presence = root / 'presence'
+    if not presence.exists():
+        return {}
+    locks = {}
+    try:
+        if os.name == 'nt':
+            import ctypes
+            from ctypes import wintypes
+
+            class IoStatusBlock(ctypes.Structure):
+                _fields_ = [('Status', ctypes.c_void_p), ('Information', ctypes.c_size_t)]
+
+            class FilePids(ctypes.Structure):
+                _fields_ = [('count', wintypes.ULONG), ('pids', ctypes.c_size_t * 64)]
+
+            kernel = ctypes.WinDLL('kernel32', use_last_error=True)
+            ntdll = ctypes.WinDLL('ntdll')
+            kernel.CreateFileW.restype = wintypes.HANDLE
+            kernel.CreateFileW.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD, ctypes.c_void_p, wintypes.DWORD, wintypes.DWORD, wintypes.HANDLE]
+            kernel.CloseHandle.argtypes = [wintypes.HANDLE]
+            invalid = wintypes.HANDLE(-1).value
+            iosb = IoStatusBlock()
+            info = FilePids()
+            for lock in presence.glob('*.lock'):
+                if not re.fullmatch(r'[a-zA-Z0-9-]+', lock.stem):
+                    continue
+                try:
+                    # Antigravity locks a byte range on its active conversation lock file;
+                    # reading one byte skips historical unlocked files without querying ntdll.
+                    with lock.open('rb') as stream:
+                        stream.read(1)
+                    continue
+                except PermissionError:
+                    pass
+                except OSError:
+                    continue
+                handle = kernel.CreateFileW(str(lock), 0x80, 7, None, 3, 0, None)
+                if handle in (None, invalid):
+                    continue
+                try:
+                    if ntdll.NtQueryInformationFile(wintypes.HANDLE(handle), ctypes.byref(iosb), ctypes.byref(info), ctypes.sizeof(info), 47) == 0 and info.count:
+                        locks[lock.stem] = [int(info.pids[i]) for i in range(min(int(info.count), 64))]
+                finally:
+                    kernel.CloseHandle(handle)
+            return locks
+        result = subprocess.run(['lsof', '-F', 'pn', '--', str(presence)], capture_output=True, text=True, timeout=4)
+        pid = None
+        resolved = presence.resolve()
+        for line in result.stdout.splitlines():
+            if line.startswith('p') and line[1:].isdigit():
+                pid = int(line[1:])
+            elif pid and line.startswith('n'):
+                candidate = pathlib.Path(line[1:])
+                if candidate.suffix == '.lock' and re.fullmatch(r'[a-zA-Z0-9-]+', candidate.stem):
+                    try:
+                        if candidate.parent.resolve() == resolved:
+                            locks.setdefault(candidate.stem, []).append(pid)
+                    except OSError:
+                        pass
+    except Exception:
+        return {}
+    return locks
+
+
+def antigravity_sessions(home):
+    root = home / '.gemini/antigravity-cli'
+    summaries = {}
+    database = root / 'conversation_summaries.db'
+    if database.exists():
+        try:
+            with contextlib.closing(sqlite3.connect(database.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
+                db.row_factory = sqlite3.Row
+                for row in db.execute('select conversation_id, title, workspace_uris, parent_conversation_id from conversation_summaries'):
+                    cid = row['conversation_id'] or ''
+                    if not re.fullmatch(r'[a-zA-Z0-9-]+', cid):
+                        continue
+                    try:
+                        uris = json.loads(row['workspace_uris'] or '[]')
+                    except ValueError:
+                        uris = []
+                    cwd = next((uri_path(u) for u in uris if isinstance(uris, list) and uri_path(u)), '')
+                    summaries[cid] = {'id': cid, 'title': row['title'] or '', 'cwd': cwd, 'subagent': bool(row['parent_conversation_id'])}
+        except sqlite3.Error:
+            pass
+    usage = {}
+    usage_dir = root / 'quad-usage'
+    if usage_dir.exists():
+        for path in usage_dir.glob('*.json'):
+            try:
+                usage[path.stem] = json.loads(path.read_text(encoding='utf-8'))
+            except (OSError, ValueError):
+                pass
+    return {'summaries': summaries, 'locks': antigravity_locks(root), 'usage': usage}
+
+
+def choose_antigravity(terminal, data, tree):
+    summaries = (data or {}).get('summaries') or {}
+    locks = (data or {}).get('locks') or {}
+    usage = (data or {}).get('usage') or {}
+    matches = []
+    for cid, pids in locks.items():
+        if (summaries.get(cid) or {}).get('subagent'):
+            continue
+        depths = [d for pid in pids if (d := distance(pid, terminal.get('pid'), tree)) is not None]
+        if depths:
+            matches.append((min(depths), cid))
+    chosen = None
+    if matches:
+        matches.sort(key=lambda pair: pair[0])
+        if len(matches) == 1 or matches[0][0] < matches[1][0]:
+            chosen = matches[0][1]
+    if not chosen and terminal.get('state', 'live') == 'live' and is_antigravity(terminal):
+        local_id = (terminal.get('address') or '').rsplit('/', 1)[-1]
+        snap = usage.get(local_id) or {}
+        cid = snap.get('conversation_id') or ''
+        if (
+            isinstance(cid, str)
+            and re.fullmatch(r'[a-zA-Z0-9-]+', cid)
+            and not locks.get(cid)
+            and not (summaries.get(cid) or {}).get('subagent')
+            and (snap.get('mtime') or 0) >= (terminal.get('created_ms') or 0)
+        ):
+            chosen = cid
+    if not chosen or not re.fullmatch(r'[a-zA-Z0-9-]+', chosen):
+        return None
+    info = summaries.get(chosen) or {}
+    cwd = clean_path(info.get('cwd') or (terminal.get('foreground') or {}).get('cwd') or terminal.get('cwd'))
+    return {'id': chosen, 'title': info.get('title') or '', 'cwd': cwd}
+
+
 def records(path):
     if not path.exists():
         zipped = pathlib.Path(str(path) + '.zst')
@@ -194,8 +346,21 @@ def conversation_metadata(path, agent):
     response_text = ''
     reverse = path.exists()
     for event in recent_records(path) if reverse else records(path):
-        timestamp = event.get('timestamp')
+        timestamp = event.get('timestamp') or (event.get('created_at') if agent == 'antigravity' else None)
         if not timestamp:
+            continue
+        if agent == 'antigravity':
+            if event.get('source') == 'MODEL' and event.get('type') == 'PLANNER_RESPONSE' and event.get('status') == 'DONE':
+                text = (event.get('content') or '').strip()
+                if text and (response_at is None or not reverse):
+                    response_at = timestamp
+                    response_text = text[:2000]
+            elif event.get('source') == 'USER_EXPLICIT' and event.get('type') == 'USER_INPUT':
+                text = antigravity_user_text(event.get('content'))
+                if visible_user(text) and (started_at is None or not reverse):
+                    started_at = timestamp
+            if reverse and response_at and started_at:
+                break
             continue
         data = (event.get('payload') if agent == 'codex' else event.get('message')) or {}
         if agent == 'codex':
@@ -255,9 +420,21 @@ def cursor_user_text(text):
     return wrapped.group(1).strip() if wrapped else text.strip()
 
 
+def antigravity_user_text(text):
+    text = text or ''
+    request = re.match(
+        r'^\s*<USER_REQUEST>\r?\n?([\s\S]*?)\r?\n?</USER_REQUEST>(?:\s*<(?:ADDITIONAL_METADATA|USER_SETTINGS_CHANGE)>[\s\S]*)?\s*$',
+        text,
+    )
+    if request:
+        text = request.group(1)
+    wrapped = re.fullmatch(r'\s*<hc\b[^>]*>([\s\S]*)</hc>\s*', text)
+    return wrapped.group(1).strip() if wrapped else text.strip()
+
+
 def tool_label(name):
     name = (name or '').lower()
-    if any(word in name for word in ('exec_command', 'shell', 'bash', 'commandexecution')):
+    if any(word in name for word in ('exec_command', 'shell', 'bash', 'commandexecution', 'run_command')):
         return 'activity_command'
     if any(word in name for word in ('apply_patch', 'filechange', 'edit', 'write')):
         return 'activity_edit'
@@ -332,7 +509,34 @@ def parse_conversation(events, agent):
     reset = agent == 'cursor'
     for ordinal, event in events:
         timestamp = event.get('timestamp')
-        if agent == 'cursor':
+        if agent == 'antigravity':
+            timestamp = timestamp or event.get('created_at')
+            source, kind, status = event.get('source'), event.get('type'), event.get('status')
+            if source == 'MODEL' and kind == 'GENERIC':
+                if active_tools:
+                    completed = active_tools.pop(next(iter(active_tools)))
+                    activity = next(iter(active_tools.values())) if active_tools else {**completed, 'state': 'completed', 'timestamp': timestamp}
+                continue
+            if source == 'USER_EXPLICIT' and kind == 'USER_INPUT':
+                role = 'user'
+                text = antigravity_user_text(event.get('content'))
+                if not visible_user(text):
+                    continue
+                phase = None
+            elif source == 'MODEL' and kind == 'PLANNER_RESPONSE' and status == 'DONE':
+                role = 'assistant'
+                calls = [c for c in (event.get('tool_calls') or []) if isinstance(c, dict)]
+                for index, call in enumerate(calls):
+                    active_tools[f'{ordinal}:{index}'] = {'label': tool_label(call.get('name')), 'state': 'running', 'timestamp': timestamp}
+                if active_tools:
+                    activity = next(iter(active_tools.values()))
+                text = event.get('content') or ''
+                phase = 'commentary' if calls else 'final_answer'
+            else:
+                continue
+            step = event.get('step_index')
+            key = f'agy-{step}' if step is not None else f'agy-{ordinal}'
+        elif agent == 'cursor':
             data = event.get('message') or {}
             role = event.get('role') or data.get('role')
             if event.get('isSidechain') or event.get('isMeta') or data.get('phase') in ('analysis', 'reasoning') or data.get('channel') in ('analysis', 'reasoning'):
@@ -435,8 +639,13 @@ def collect(request, home=None):
     except Exception:
         pass
     claude = []
+    antigravity = {}
     tree = {}
-    if any(is_claude(t) for t in terminals):
+    need_claude = any(is_claude(t) for t in terminals)
+    need_antigravity = any(is_antigravity(t) for t in terminals)
+    if need_claude or need_antigravity:
+        tree = parents()
+    if need_claude:
         for path in (home / '.claude/sessions').glob('*.json'):
             try:
                 # Claude Code can rewrite this file in place with shorter JSON and
@@ -444,7 +653,8 @@ def collect(request, home=None):
                 claude.append(json.JSONDecoder().raw_decode(path.read_text(encoding='utf-8').lstrip())[0])
             except (ValueError, OSError):
                 pass
-        tree = parents()
+    if need_antigravity:
+        antigravity = antigravity_sessions(home)
     result = []
     for terminal in terminals:
         cursor = matching_binding(terminal, bindings, cursor_processes)
@@ -478,25 +688,42 @@ def collect(request, home=None):
         app = (terminal.get('status') or {}).get('app', '')
         if not app and is_claude(terminal):
             app = 'claude-code'
+        elif not app and is_antigravity(terminal):
+            app = 'antigravity'
+        elif app == 'agy':
+            app = 'antigravity'
         title, project = title_parts(terminal.get('title')) if app == 'codex' else ('', '')
         item = {'address': terminal['address'], 'project': project or basename(terminal.get('cwd')), 'sessionTitle': title, 'conversation': {'messages': [], 'hasMore': False, 'unavailable': 'session_unavailable'}}
-        session = choose_codex(terminal, codex) if app == 'codex' else choose_claude(terminal, claude, tree) if app in ('claude', 'claude-code') else None
+        session = (
+            choose_codex(terminal, codex) if app == 'codex'
+            else choose_antigravity(terminal, antigravity, tree) if app == 'antigravity'
+            else choose_claude(terminal, claude, tree) if app in ('claude', 'claude-code')
+            else None
+        )
         if session:
             sid = session.get('id') or session['sessionId']
             cwd = clean_path(session.get('cwd'))
             item.update(project=basename(cwd), workingCwd=cwd, sessionId=sid, sessionTitle=title or session.get('name') or session.get('title') or '')
-            if app != 'codex':
+            if app in ('claude', 'claude-code'):
                 # 'shell' means the turn ended while a background command still runs.
                 item.update(claudeStatus=session.get('status'), claudeStatusAt=session.get('statusUpdatedAt'))
                 if not (terminal.get('status') or {}).get('app'):
                     item['agent'] = 'claude-code'
                 if session.get('parked'):
                     item['parked'] = True
+            elif app == 'antigravity' and not (terminal.get('status') or {}).get('app'):
+                item['agent'] = 'antigravity'
             item['conversation'] = {'messages': [], 'hasMore': False}
             try:
                 if app == 'codex':
                     path = pathlib.Path(session['rollout_path'])
                     allowed = home / '.codex/sessions'
+                elif app == 'antigravity':
+                    logs = home / '.gemini/antigravity-cli/brain' / sid / '.system_generated/logs'
+                    path = logs / 'transcript_full.jsonl'
+                    if not path.exists():
+                        path = logs / 'transcript.jsonl'
+                    allowed = home / '.gemini/antigravity-cli/brain'
                 else:
                     path = next((home / '.claude/projects').glob('*/' + sid + '.jsonl'))
                     allowed = home / '.claude/projects'
