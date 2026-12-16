@@ -1,7 +1,8 @@
 # Contributing
 
-Use Node.js 22+, Python 3.14, JDK 17+, and Android SDK 35. Run `npm ci` before
-editing. The bridge has no runtime npm dependencies.
+Use Rust 1.88+, Node.js 22+, Python 3.14, JDK 17+, and Android SDK 35. Run `npm ci`
+before editing. The bridge and session reader are Rust programs in `native/`; Node
+runs the UI checks and device scripts, and Python runs the Cursor hook.
 
 ```sh
 npm run format

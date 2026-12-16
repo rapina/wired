@@ -1,9 +1,9 @@
 import assert from 'node:assert/strict';
+import { execFileSync } from 'node:child_process';
 import { randomUUID } from 'node:crypto';
 import { readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { adb } from './android.mjs';
-import { createFcmSender, loadPushConfig, notificationPreview } from '../bridge/push.mjs';
 
 const folder = resolve(import.meta.dirname, '../.local');
 const key = randomUUID();
@@ -42,20 +42,24 @@ assert.ok(
   deviceId && state.devices[deviceId],
   'Connected phone must be registered with this bridge',
 );
-const config = loadPushConfig(folder);
-assert.ok(config, 'Firebase must be configured');
-const sender = createFcmSender(config);
-const preview = notificationPreview(
+const text =
   '알림 미리보기 확인 😀\n응답 내용을 펼쳐서 읽을 수 있습니다.\n' +
-    '긴 응답 내용입니다. '.repeat(160),
-);
+  '긴 응답 내용입니다. '.repeat(160);
+// The bridge binary sends the message so the check uses the same FCM code and preview limit.
+const bridge = resolve(import.meta.dirname, '../.local/bin/wired-bridge.exe');
+function send(event) {
+  const input = JSON.stringify({ token: state.devices[deviceId].token, event });
+  return JSON.parse(
+    execFileSync(bridge, ['send-push', '--config', folder], { input, encoding: 'utf8' }),
+  );
+}
 try {
   const fallback = fixture('show', 'done');
   assert.equal(fallback.count, 1);
   assert.ok(['응답이 도착했어요', 'Response ready'].includes(fallback.text));
   fixture('clear');
   const at = Date.now();
-  await sender(state.devices[deviceId].token, { id: randomUUID(), key, kind: 'done', at, preview });
+  const { preview } = send({ id: randomUUID(), key, kind: 'done', at, preview: text });
   let observed;
   for (let attempt = 0; attempt < 20; attempt++) {
     await new Promise((r) => setTimeout(r, 1000));

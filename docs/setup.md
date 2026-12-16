@@ -4,16 +4,31 @@
 
 ## Bridge
 
-Install Node.js 22+ and Herdr (`hc`) on the bridge PC. Register your
-machines in Herdr. Each agent machine needs Python; compressed Codex transcripts
-require Python 3.14's zstd support. The startup helpers target Windows. The bridge
-can also run with `npm start` where `hc` and Python are available.
+Install Herdr (`hc`) and Rust 1.88+ (with the MSVC toolchain on Windows) on the
+bridge PC, and register your machines in Herdr. Build the bridge, then start it:
 
 ```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File scripts/build-bridge.ps1
 powershell -NoProfile -ExecutionPolicy Bypass -File scripts/start-bridge.ps1
 ```
 
+`build-bridge.ps1` installs `wired-bridge.exe` and `wired-reader.exe` in
+`.local/bin`. Run it again after updating the source; it restarts a running bridge.
+The startup helpers target Windows. Elsewhere, run the bridge with `npm start`.
+
 The bridge binds to `127.0.0.1:47831`. The first launch creates `.local/config.json`.
+
+Agent machines need no runtime. The bridge copies its reader to `~/.wired/bin` on
+other Windows machines with the same architecture. For a macOS or Linux machine,
+install Rust there and build its reader once from the bridge PC:
+
+```powershell
+npm run reader:remote -- my-herdr-machine
+```
+
+The reader is saved in `.local/readers/<os>-<arch>/`, and the bridge installs it on
+every machine of that kind. Rebuild it after updating the source. Without a reader,
+that machine's terminals appear, but their conversations do not.
 
 To keep the bridge running, run `scripts/install-startup.ps1`. It registers a
 scheduled task named `Wired Bridge` that starts the bridge at Windows sign-in and
@@ -59,7 +74,7 @@ without Firebase. No Firebase configuration or credentials are bundled with the 
 
 ### Cursor CLI
 
-Install the Pocket hooks on each machine running Cursor CLI:
+Install the Pocket hooks on each machine running Cursor CLI. The hooks need Python:
 
 ```sh
 node scripts/install-cursor.mjs my-herdr-machine

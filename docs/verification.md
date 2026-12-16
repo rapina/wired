@@ -2,12 +2,14 @@
 
 ## Automated checks
 
-- Node: authentication, send argument validation, duplicate and concurrent receipts,
-  restart recovery, uncertain delivery, terminal projection, session replacement,
-  dialog extraction, stale choices, key submission deduplication, notification
-  transitions, retries, device retirement, and FCM payload privacy.
-- Python: unique session matching, Action Required title prefixes, Claude process
-  ancestry, visible chat extraction, pagination, activity, and response timestamps.
+- Bridge (Rust): authentication, send argument validation, duplicate and concurrent
+  receipts, restart recovery, uncertain delivery, terminal projection, session
+  replacement, dialog extraction, stale choices, key submission deduplication,
+  notification transitions, retries, device retirement, and FCM payload privacy.
+- Reader (Rust): unique session matching, Action Required title prefixes, Claude
+  process ancestry, Cursor bindings, visible chat extraction, pagination, activity,
+  and response timestamps.
+- Python: Cursor hook state and installation.
 - Chrome: touch navigation, scroll/focus preservation, pending messages, delayed
   delivery receipts, temporary session loss, Korean/English labels, and reduced motion.
   Choice checks cover explicit selection, polling stability, duplicate submission,
@@ -17,7 +19,8 @@
   Notification checks cover settings, offline navigation, and foreground context.
 - Android: HTTPS origin validation, debug/release compilation, and debug lint.
 - Media: local path parsing, workspace boundaries, file signatures, authenticated
-  byte ranges, expired session IDs, concurrent transfer limits, and playback cleanup.
+  byte ranges, shared piece reads, files larger than one piece, expired session IDs,
+  and playback cleanup.
 
 Run commands are in [CONTRIBUTING.md](../CONTRIBUTING.md). The Chrome fixture uses
 fictional terminals and never contacts a live bridge. Results and screenshots go to

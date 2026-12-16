@@ -77,6 +77,8 @@ function machineTag(name, className = 'machine-mini') {
   return n;
 }
 const AGENT_ICONS = {
+  antigravity: 'antigravity',
+  agy: 'antigravity',
   'claude-code': 'claude',
   claude: 'claude',
   codex: 'codex',
@@ -131,6 +133,8 @@ const statusLabel = (s) =>
   })[s] || tr('unknown');
 const agentLabel = (a) =>
   ({
+    antigravity: 'Antigravity',
+    agy: 'Antigravity',
     'claude-code': 'Claude Code',
     claude: 'Claude Code',
     codex: 'Codex',

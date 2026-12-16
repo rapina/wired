@@ -11,11 +11,15 @@ See [its license](licenses/Mermaid-MIT.txt) and
 its upstream license comments. Run `npm ci` and `npm run vendor:mermaid` to refresh
 the pinned bundle and notices.
 
-The Claude Code, Codex, and Cursor icons in `app/src/main/assets/icons/` come from
+The Antigravity, Claude Code, Codex, and Cursor icons in `app/src/main/assets/icons/` come from
 LobeHub Icons under MIT. See [its license](licenses/LobeHub-icons-MIT.txt). The marks
 belong to their owners, and the license grants no trademark rights. The companion
 images in `app/src/main/assets/companion/` are original work by the project author
 and are covered by this project's MIT license.
+
+The bridge and session reader in `native/` use Rust crates from crates.io, pinned in
+`native/Cargo.lock`, under MIT, Apache-2.0, ISC, and similar licenses. Cargo downloads
+them when the bridge is built; no compiled binaries are distributed with the source.
 
 Prettier is a development dependency under MIT. Its license is included in the
 installed package. Android build tools and Gradle distributions are downloaded by
@@ -27,5 +31,5 @@ by their published SDK terms. Gradle resolves these artifacts from Google's Mave
 repository. See [Firebase Android SDK](https://github.com/firebase/firebase-android-sdk)
 and [Google Play services terms](https://developers.google.com/android/guides/overview).
 
-Herdr, Tailscale, Codex, and Claude Code are separately installed tools. This project
-does not bundle them and is not an official client of their vendors.
+Herdr, Tailscale, Antigravity, Codex, Claude Code, and Cursor are separately installed
+tools. This project does not bundle them and is not an official client of their vendors.

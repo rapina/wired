@@ -9,7 +9,7 @@
 - 이미지·영상·오디오·Mermaid 미리보기
 - 본인 Firebase 프로젝트로 설정하는 알림(선택)
 
-Codex, Claude Code, Cursor CLI를 지원합니다. 한국어와 영어로 사용할 수 있습니다.
+Codex, Claude Code, Antigravity CLI, Cursor CLI를 지원합니다. 한국어와 영어로 사용할 수 있습니다.
 
 <p>
   <img src="images/sessions-ko.png" width="250" alt="여러 기기의 세션 목록" />
