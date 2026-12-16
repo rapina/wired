@@ -22,9 +22,12 @@ final class MediaProxy {
         HttpsURLConnection connection = null;
         try {
             connection = store.openMedia(request.getUrl().getLastPathSegment());
+            long start = 0;
             for (Map.Entry<String, String> header : request.getRequestHeaders().entrySet()) {
-                if ("Range".equalsIgnoreCase(header.getKey()) && header.getValue().matches("bytes=[0-9]*-[0-9]*"))
+                if ("Range".equalsIgnoreCase(header.getKey()) && header.getValue().matches("bytes=[0-9]*-[0-9]*")) {
                     connection.setRequestProperty("Range", header.getValue());
+                    start = RangeStream.start(header.getValue());
+                }
             }
             int status = connection.getResponseCode();
             String mime = connection.getContentType();
@@ -37,9 +40,10 @@ final class MediaProxy {
                 if (value != null) headers.put(name, value);
             }
             final HttpsURLConnection opened = connection;
-            InputStream stream = new FilterInputStream(connection.getInputStream()) {
+            InputStream body = new FilterInputStream(connection.getInputStream()) {
                 @Override public void close() throws IOException { try { super.close(); } finally { opened.disconnect(); } }
             };
+            InputStream stream = new RangeStream(body, status == 206 ? start : 0);
             return new WebResourceResponse(mime, null, status, status == 206 ? "Partial Content" : "OK", headers, stream);
         } catch (Exception error) {
             if (connection != null) connection.disconnect();
