@@ -1,6 +1,7 @@
 .local/
 .gradle/
 **/build/
+native/target/
 local.properties
 artifacts/
 node_modules/

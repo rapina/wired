@@ -17,6 +17,10 @@ belong to their owners, and the license grants no trademark rights. The companio
 images in `app/src/main/assets/companion/` are original work by the project author
 and are covered by this project's MIT license.
 
+The bridge and session reader in `native/` use Rust crates from crates.io, pinned in
+`native/Cargo.lock`, under MIT, Apache-2.0, ISC, and similar licenses. Cargo downloads
+them when the bridge is built; no compiled binaries are distributed with the source.
+
 Prettier is a development dependency under MIT. Its license is included in the
 installed package. Android build tools and Gradle distributions are downloaded by
 the build and are governed by their own licenses.

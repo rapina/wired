@@ -1,6 +1,6 @@
 import { execFile } from 'node:child_process';
 import { readFileSync } from 'node:fs';
-const source = readFileSync(new URL('../bridge/cursor_bridge.py', import.meta.url), 'utf8');
+const source = readFileSync(new URL('./cursor_bridge.py', import.meta.url), 'utf8');
 const code = `import sys,json; data=json.load(sys.stdin); scope={'__name__':'pocket_cursor'}; exec(compile(data['source'],'pocket-cursor','exec'),scope); print(json.dumps(scope['install'](data['source'])))`;
 const machine = process.argv[2];
 if (machine && !/^[a-zA-Z0-9._-]+$/.test(machine)) throw Error('Invalid machine name');

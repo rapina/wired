@@ -4,9 +4,8 @@ import sys
 import tempfile
 import unittest
 
-sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / 'bridge'))
+sys.path.insert(0, str(pathlib.Path(__file__).parents[1] / 'scripts'))
 from cursor_bridge import apply_event, matching_binding, install, EVENTS
-from session_reader import read_conversation
 
 
 class CursorTest(unittest.TestCase):
@@ -47,23 +46,6 @@ class CursorTest(unittest.TestCase):
             self.assertEqual(set(hooks), set(EVENTS))
             self.assertNotIn('afterAgentThought', hooks)
             self.assertTrue((home / '.cursor/herdr-pocket/hooks.before-pocket.json').exists())
-
-    def test_transcript_hides_wrappers_tools_and_reasoning_and_paginates(self):
-        def event(role, text, **extra):
-            return {'role': role, 'message': {'content': [{'type': 'text', 'text': text}], **extra}}
-        rows = [event('user', '<timestamp>private</timestamp><user_query>hello</user_query>'),
-                event('assistant', 'private', channel='analysis'), event('tool', 'debug'),
-                event('assistant', 'answer'), event('user', '# AGENTS.md instructions'),
-                {'role': 'assistant', 'message': {'content': [{'type': 'thinking', 'text': 'secret'}]}}]
-        with tempfile.TemporaryDirectory() as folder:
-            path = pathlib.Path(folder) / 'chat.jsonl'
-            path.write_bytes('\n'.join(map(json.dumps, rows)).encode('utf-8'))
-            messages = read_conversation(path, 'cursor')['messages']
-            self.assertEqual([m['text'] for m in messages], ['hello', 'answer'])
-            # Ordinals are byte offsets of the line in the transcript.
-            answer = sum(len(json.dumps(row)) + 1 for row in rows[:3])
-            self.assertEqual(messages[1]['id'], f'cursor-{answer}')
-            self.assertEqual([m['text'] for m in read_conversation(path, 'cursor', answer)['messages']], ['hello'])
 
 
 if __name__ == '__main__': unittest.main()
